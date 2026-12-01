@@ -114,6 +114,8 @@ carries these notes inline, but for visibility:
   signing key is a long-lived, carefully protected secret, and its user
   store is persistent and access-controlled.
 - No client secret or signed client assertion is used at the token endpoint.
+- The token-exchange demonstration uses illustrative URNs and does not claim
+  complete RFC 8693 or ID-JAG interoperability.
 - The on-page "process trace" is a teaching aid with no equivalent in a real
   protocol — real identity providers don't narrate themselves to the browser.
 

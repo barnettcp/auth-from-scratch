@@ -37,6 +37,8 @@ Demo accounts (shown on the login page too):
 |---|---|
 | `alice` | `correct-horse-battery-staple` |
 | `bob` | `hunter2-but-better` |
+| `charlie` | `charlie-demo-password` |
+| `admin` | `admin-demo-password` |
 
 ## What to watch for
 
@@ -59,6 +61,27 @@ watch for:
 Try breaking it, too: stop the IdP server mid-flow, or start a login and let
 more than 60 seconds pass before submitting the form (authorization codes
 expire) — you should see a clear rejection, not a silent failure.
+
+## ID-JAG and token exchange demonstration
+
+The app now adds an RFC 8693-style, server-to-server exchange after login:
+
+1. Aegis ID issues a short-lived, signed ID-JAG for Lighthouse Notes.
+2. Lighthouse Notes presents the ID-JAG to Aegis ID's `/token` endpoint.
+3. The exchange request names the downstream tool gateway audience, resource,
+   and tool scope.
+4. Aegis ID evaluates a deny-by-default JSON policy.
+5. When allowed, Aegis ID issues a separate, signed tool access token.
+6. Lighthouse Notes independently verifies the tool token and its exact
+   `authorization_details` before displaying a successful tool call.
+
+The policy is in [`policy/policy.json`](policy/policy.json) and is evaluated by
+[`policy_engine.py`](policy_engine.py). The Flask route does not decide
+authorization by looking up a Python dictionary.
+
+The implementation uses toy URNs for ID-JAG and tool access token types. It
+demonstrates the RFC 8693 message shape and trust chain, but is not a complete
+RFC 8693 implementation and should not be deployed as one.
 
 ## Authorization after login
 

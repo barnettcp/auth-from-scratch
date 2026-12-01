@@ -1,0 +1,45 @@
+{
+  "default_effect": "deny",
+  "rules": [
+    {
+      "id": "reader-alpha-read",
+      "effect": "allow",
+      "roles": ["reader"],
+      "tools": ["read_note"],
+      "resources": ["team-alpha"],
+      "reason": "Readers may read notes in team-alpha"
+    },
+    {
+      "id": "editor-alpha-read-write",
+      "effect": "allow",
+      "roles": ["editor"],
+      "tools": ["read_note", "write_note"],
+      "resources": ["team-alpha"],
+      "reason": "Editors may read and write notes in team-alpha"
+    },
+    {
+      "id": "editor-beta-read-write",
+      "effect": "allow",
+      "roles": ["editor"],
+      "tools": ["read_note", "write_note"],
+      "resources": ["team-beta"],
+      "reason": "Editors may read and write notes in team-beta"
+    },
+    {
+      "id": "admin-team-alpha",
+      "effect": "allow",
+      "roles": ["admin"],
+      "tools": ["read_note", "write_note", "delete_note", "deploy_release"],
+      "resources": ["team-alpha"],
+      "reason": "Administrators may perform all demo tools in team-alpha"
+    },
+    {
+      "id": "admin-team-beta",
+      "effect": "allow",
+      "roles": ["admin"],
+      "tools": ["read_note", "write_note", "delete_note", "deploy_release"],
+      "resources": ["team-beta"],
+      "reason": "Administrators may perform all demo tools in team-beta"
+    }
+  ]
+}

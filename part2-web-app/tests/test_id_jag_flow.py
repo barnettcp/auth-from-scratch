@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+import idp_server
+from jwt_helpers import verify_jwt
+from policy_engine import evaluate, load_policy
+
+
+POLICY_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "policy", "policy.json")
+
+
+class PolicyEngineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.policy = load_policy(POLICY_PATH)
+
+    def evaluate(self, username, tool, resource, roles):
+        return evaluate(self.policy, {
+            "subject": username,
+            "roles": roles,
+            "client": "lighthouse-notes-demo",
+            "audience": "urn:lighthouse:tool-gateway",
+            "tool": tool,
+            "resource": resource,
+            "action": "invoke",
+        })
+
+    def test_alice_can_read_team_alpha(self):
+        decision = self.evaluate("alice", "read_note", "team-alpha", ["reader"])
+        self.assertEqual(decision["effect"], "allow")
+
+    def test_alice_cannot_write_team_alpha(self):
+        decision = self.evaluate("alice", "write_note", "team-alpha", ["reader"])
+        self.assertEqual(decision["effect"], "deny")
+
+    def test_bob_can_write_team_alpha_and_beta(self):
+        for resource in ("team-alpha", "team-beta"):
+            decision = self.evaluate("bob", "write_note", resource, ["editor"])
+            self.assertEqual(decision["effect"], "allow")
+
+    def test_unknown_subject_and_resource_default_deny(self):
+        unknown = self.evaluate("nobody", "read_note", "team-alpha", [])
+        unknown_resource = self.evaluate("bob", "read_note", "other-team", ["editor"])
+        self.assertEqual(unknown["effect"], "deny")
+        self.assertEqual(unknown_resource["effect"], "deny")
+
+
+class TokenExchangeTests(unittest.TestCase):
+    def setUp(self):
+        idp_server.app.config.update(TESTING=True)
+        self.client = idp_server.app.test_client()
+        idp_server.PENDING_CODES.clear()
+
+    def redeem_code(self, username="alice"):
+        code = f"test-code-{username}-{time.time_ns()}"
+        idp_server.PENDING_CODES[code] = {
+            "username": username,
+            "client_id": "lighthouse-notes-demo",
+            "redirect_uri": "http://localhost:5002/callback",
+            "expires": time.time() + 60,
+            "used": False,
+        }
+        response = self.client.post("/token", json={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://localhost:5002/callback",
+            "client_id": "lighthouse-notes-demo",
+        })
+        self.assertEqual(response.status_code, 200)
+        return response.get_json()
+
+    def exchange(self, id_jag, tool, resource):
+        return self.client.post("/token", json={
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token": id_jag,
+            "subject_token_type": "urn:example:oauth:token-type:id-jag",
+            "requested_token_type": "urn:example:oauth:token-type:tool-access-token",
+            "audience": "urn:lighthouse:tool-gateway",
+            "resource": resource,
+            "scope": f"tool:{tool}",
+            "client_id": "lighthouse-notes-demo",
+        })
+
+    def test_code_redemption_issues_id_token_and_id_jag(self):
+        response = self.redeem_code("alice")
+        self.assertIn("id_token", response)
+        self.assertIn("id_jag", response)
+
+        claims = verify_jwt(
+            response["id_jag"],
+            idp_server._jag_public_key,
+            issuer=idp_server.ISSUER_URL,
+            audiences={"lighthouse-notes-demo"},
+            subject="alice",
+        )
+        self.assertEqual(claims["roles"], ["reader"])
+
+    def test_reusing_authorization_code_fails(self):
+        code = "single-use-code"
+        idp_server.PENDING_CODES[code] = {
+            "username": "alice",
+            "client_id": "lighthouse-notes-demo",
+            "redirect_uri": "http://localhost:5002/callback",
+            "expires": time.time() + 60,
+            "used": False,
+        }
+        request = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "http://localhost:5002/callback",
+            "client_id": "lighthouse-notes-demo",
+        }
+        self.assertEqual(self.client.post("/token", json=request).status_code, 200)
+        self.assertEqual(self.client.post("/token", json=request).status_code, 400)
+
+    def test_alice_write_exchange_is_denied(self):
+        redeemed = self.redeem_code("alice")
+        response = self.exchange(redeemed["id_jag"], "write_note", "team-alpha")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "access_denied")
+
+    def test_bob_write_exchange_issues_scoped_tool_token(self):
+        redeemed = self.redeem_code("bob")
+        response = self.exchange(redeemed["id_jag"], "write_note", "team-alpha")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        claims = verify_jwt(
+            payload["access_token"],
+            idp_server._tool_public_key,
+            issuer=idp_server.ISSUER_URL,
+            audiences={"urn:lighthouse:tool-gateway"},
+            subject="bob",
+        )
+        self.assertEqual(claims["authorization_details"][0]["tool"], "write_note")
+        self.assertEqual(claims["authorization_details"][0]["resource"], "team-alpha")
+
+    def test_tampered_jag_exchange_is_rejected(self):
+        redeemed = self.redeem_code("alice")
+        tampered = redeemed["id_jag"][:-1] + ("A" if redeemed["id_jag"][-1] != "A" else "B")
+        response = self.exchange(tampered, "read_note", "team-alpha")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "invalid_grant")
+
+
+if __name__ == "__main__":
+    unittest.main()

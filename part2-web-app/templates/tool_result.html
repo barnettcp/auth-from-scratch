@@ -14,10 +14,26 @@
 
     <div class="section-label">What happened</div>
     <p class="lede">
-      The app had already verified the user's signed identity token. The last
-      step was a policy check: the system asked, "Is this user allowed to call
-      this tool on this resource?" This is the authorization boundary.
+      Lighthouse Notes presented the signed ID-JAG to Aegis ID for an
+      RFC 8693-style token exchange. Aegis ID evaluated policy and, for an
+      allowed action, issued a separate signed tool access token.
     </p>
+    <p class="lede">{{ exchange_detail }}</p>
+
+    {% if tool_claims %}
+      <div class="section-label">Exchanged tool token claims</div>
+      <table class="claims-table">
+        <tr><td>iss</td><td>{{ tool_claims.iss }}</td></tr>
+        <tr><td>aud</td><td>{{ tool_claims.aud }}</td></tr>
+        <tr><td>sub</td><td>{{ tool_claims.sub }}</td></tr>
+        <tr><td>azp</td><td>{{ tool_claims.azp }}</td></tr>
+        <tr><td>jti</td><td>{{ tool_claims.jti }}</td></tr>
+        <tr><td>exp</td><td>{{ tool_claims.exp }}</td></tr>
+        <tr><td>authorization_details</td><td>{{ tool_claims.authorization_details|tojson }}</td></tr>
+      </table>
+      {% set tool_parts = raw_tool_token.split('.') %}
+      <div class="token-block"><span class="seg-header">{{ tool_parts[0] }}</span>.<span class="seg-payload">{{ tool_parts[1] }}</span>.<span class="seg-sig">{{ tool_parts[2] }}</span></div>
+    {% endif %}
 
     <p class="hint"><a href="/">← Back to the app</a></p>
   </div>

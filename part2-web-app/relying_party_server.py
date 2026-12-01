@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives import hashes, serialization
 
 from trace import decode_trace, encode_trace, add as trace_add
+from jwt_helpers import verify_jwt
 
 app = Flask(__name__)
 # A real deployment loads this from a secret manager and keeps it stable
@@ -45,35 +46,7 @@ IDP_BASE_URL = "http://localhost:5001"
 OUR_REDIRECT_URI = "http://localhost:5002/callback"
 OUR_CLIENT_ID = "lighthouse-notes-demo"
 TRUSTED_ISSUER = IDP_BASE_URL
-
-# A toy policy table: same user can authenticate as themselves, but only some
-# users are allowed to call certain tools on certain resources.
-# This mirrors the real “identity + authorization” split in a production system.
-USER_ROLES = {
-    "alice": ["reader"],
-    "bob": ["editor"],
-    "charlie": [],
-    "admin": ["admin"],
-}
-
-POLICY_TABLE = {
-    "alice": {
-        "team-alpha": {"read_note": True, "write_note": False, "delete_note": False, "deploy_release": False},
-        "team-beta": {"read_note": False, "write_note": False, "delete_note": False, "deploy_release": False},
-    },
-    "bob": {
-        "team-alpha": {"read_note": True, "write_note": True, "delete_note": False, "deploy_release": False},
-        "team-beta": {"read_note": True, "write_note": True, "delete_note": False, "deploy_release": False},
-    },
-    "charlie": {
-        "team-alpha": {"read_note": False, "write_note": False, "delete_note": False, "deploy_release": False},
-        "team-beta": {"read_note": False, "write_note": False, "delete_note": False, "deploy_release": False},
-    },
-    "admin": {
-        "team-alpha": {"read_note": True, "write_note": True, "delete_note": True, "deploy_release": True},
-        "team-beta": {"read_note": True, "write_note": True, "delete_note": True, "deploy_release": True},
-    },
-}
+TOOL_GATEWAY_AUDIENCE = "urn:lighthouse:tool-gateway"
 
 RESOURCE_CHOICES = ["team-alpha", "team-beta"]
 
@@ -94,20 +67,27 @@ def b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s)
 
 
-def user_can_call_tool(username: str, tool: str, resource: str) -> bool:
-    return bool(POLICY_TABLE.get(username, {}).get(resource, {}).get(tool, False))
-
-
 def build_policy_checks(username: str, selected_resource: str | None = None) -> list[dict]:
     rows = []
     resources = [selected_resource] if selected_resource else RESOURCE_CHOICES
     for resource in resources:
         for tool in ["read_note", "write_note", "delete_note", "deploy_release"]:
-            allowed = user_can_call_tool(username, tool, resource)
-            if allowed:
-                reason = f"Policy allows this subject to call {tool} on {resource}."
-            else:
-                reason = f"Identity is valid, but policy denies {tool} on {resource}."
+            try:
+                response = requests.post(
+                    f"{IDP_BASE_URL}/policy/evaluate",
+                    json={"subject": username, "tool": tool, "resource": resource},
+                    timeout=5,
+                )
+                response.raise_for_status()
+                decision = response.json()
+            except Exception:
+                decision = {
+                    "effect": "deny",
+                    "reason": "Policy preview unavailable; deny by default.",
+                    "matched_rule_ids": [],
+                }
+            allowed = decision["effect"] == "allow"
+            reason = decision["reason"]
             rows.append({
                 "tool": tool,
                 "resource": resource,
@@ -178,9 +158,20 @@ def callback():
         "Contacting Aegis ID directly (server-to-server) to exchange the code for a signed token.",
     )
     try:
-        token_response = requests.post(f"{IDP_BASE_URL}/token", json={"code": code}, timeout=5)
+        token_response = requests.post(
+            f"{IDP_BASE_URL}/token",
+            json={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": OUR_REDIRECT_URI,
+                "client_id": OUR_CLIENT_ID,
+            },
+            timeout=5,
+        )
         token_response.raise_for_status()
-        id_token = token_response.json()["id_token"]
+        token_data = token_response.json()
+        id_token = token_data["id_token"]
+        id_jag = token_data["id_jag"]
     except Exception as exc:
         trace = trace_add(trace, "app", "⛔", f"Token exchange failed: {exc}")
         return render_template("error.html", message="Could not exchange the authorization code for a token.", trace=trace)
@@ -192,8 +183,11 @@ def callback():
     try:
         jwks_response = requests.get(f"{IDP_BASE_URL}/jwks", timeout=5)
         jwks_response.raise_for_status()
-        public_pem = jwks_response.json()["public_key_pem"]
+        jwks = jwks_response.json()
+        public_pem = jwks["public_key_pem"]
         public_key = serialization.load_pem_public_key(public_pem.encode())
+        id_jag_public_key = serialization.load_pem_public_key(jwks["id_jag_public_key_pem"].encode())
+        tool_public_key = serialization.load_pem_public_key(jwks["tool_public_key_pem"].encode())
     except Exception as exc:
         trace = trace_add(trace, "app", "⛔", f"Could not fetch or parse Aegis ID's public key: {exc}")
         return render_template("error.html", message="Could not retrieve the identity provider's public key.", trace=trace)
@@ -222,10 +216,30 @@ def callback():
         trace, "app", "🔏",
         "Signature verified with Aegis ID's public key. This token genuinely came from Aegis ID and was not altered.",
     )
+
+    try:
+        jag_claims = verify_jwt(
+            id_jag,
+            id_jag_public_key,
+            issuer=TRUSTED_ISSUER,
+            audiences={OUR_CLIENT_ID},
+            subject=payload.get("sub"),
+        )
+    except Exception as exc:
+        trace = trace_add(trace, "app", "⛔", f"ID-JAG verification FAILED: {exc}")
+        return render_template("error.html", message="This ID-JAG failed verification and was rejected.", trace=trace)
+
+    trace = trace_add(
+        trace, "app", "🪪",
+        "Verified the separate ID-JAG signature and audience; it is ready for downstream token exchange.",
+    )
     trace = trace_add(trace, "app", "🟢", f"Session established for {payload.get('name')}. Login complete.")
 
     session["claims"] = payload
+    session["jag_claims"] = jag_claims
+    session["raw_id_jag"] = id_jag
     session["raw_token"] = id_token
+    session["tool_public_key_pem"] = jwks["tool_public_key_pem"]
     session["authenticated"] = True
     session["trace"] = trace
     trace = trace_add(
@@ -252,7 +266,9 @@ def welcome():
         raw_token=session.get("raw_token"),
         trace=trace,
         policy_checks=policy_checks,
-        user_roles=USER_ROLES.get(username, []),
+        user_roles=session["jag_claims"].get("roles", []),
+        raw_id_jag=session.get("raw_id_jag"),
+        jag_claims=session["jag_claims"],
         resource_choices=RESOURCE_CHOICES,
         selected_resource=selected_resource,
     )
@@ -265,23 +281,119 @@ def invoke_tool(tool: str):
 
     resource = request.args.get("resource", "team-alpha")
     username = session["claims"].get("sub")
-    allowed = user_can_call_tool(username, tool, resource)
     trace = session.get("trace", [])
+    raw_tool_token = None
+    tool_claims = None
+    exchange_detail = "No exchanged token was issued."
 
-    if allowed:
-        trace = trace_add(
-            trace, "app", "✅",
-            f"Authorization check passed: {username} may call {tool} on {resource}.",
-        )
-        message = f"Tool call allowed. {tool} executed on {resource}."
-        status = "allowed"
-    else:
+    if tool not in {"read_note", "write_note", "delete_note", "deploy_release"}:
         trace = trace_add(
             trace, "app", "⛔",
-            f"Authorization check denied: {username} is not allowed to call {tool} on {resource}.",
+            f"Unknown tool '{tool}' was rejected before exchange.",
         )
-        message = f"Tool call denied. {tool} is not permitted on {resource}."
+        session["trace"] = trace
+        return render_template(
+            "tool_result.html",
+            tool=tool,
+            resource=resource,
+            allowed=False,
+            status="denied",
+            message="Tool call denied. Unknown tool.",
+            trace=trace,
+            username=username,
+            raw_tool_token=None,
+            tool_claims=None,
+            exchange_detail="No exchanged token was requested.",
+        )
+
+    if resource not in RESOURCE_CHOICES:
+        trace = trace_add(trace, "app", "⛔", f"Unknown resource '{resource}' was rejected before exchange.")
+        session["trace"] = trace
+        return render_template(
+            "tool_result.html",
+            tool=tool,
+            resource=resource,
+            allowed=False,
+            status="denied",
+            message="Tool call denied. Unknown resource.",
+            trace=trace,
+            username=username,
+            raw_tool_token=None,
+            tool_claims=None,
+            exchange_detail="No exchanged token was requested.",
+        )
+
+    trace = trace_add(
+        trace, "app", "📡",
+        f"Exchanging the ID-JAG for a tool access token scoped to {tool} on {resource}.",
+    )
+    try:
+        exchange_response = requests.post(
+            f"{IDP_BASE_URL}/token",
+            json={
+                "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                "subject_token": session["raw_id_jag"],
+                "subject_token_type": "urn:example:oauth:token-type:id-jag",
+                "requested_token_type": "urn:example:oauth:token-type:tool-access-token",
+                "audience": TOOL_GATEWAY_AUDIENCE,
+                "resource": resource,
+                "scope": f"tool:{tool}",
+                "client_id": OUR_CLIENT_ID,
+            },
+            timeout=5,
+        )
+        exchange_payload = exchange_response.json()
+        if exchange_response.status_code >= 400:
+            raise ValueError(exchange_payload.get("detail", exchange_payload.get("error", "Exchange denied")))
+        raw_tool_token = exchange_payload["access_token"]
+    except Exception as exc:
+        trace = trace_add(
+            trace, "app", "⛔",
+            f"Token exchange denied: {exc}",
+        )
+        exchange_detail = str(exc)
+        allowed = False
+        message = f"Tool call denied. The authorization service did not issue a token."
         status = "denied"
+    else:
+        try:
+            tool_public_key = serialization.load_pem_public_key(
+                session["tool_public_key_pem"].encode()
+            )
+            tool_claims = verify_jwt(
+                raw_tool_token,
+                tool_public_key,
+                issuer=TRUSTED_ISSUER,
+                audiences={TOOL_GATEWAY_AUDIENCE},
+                subject=username,
+            )
+            details = tool_claims.get("authorization_details", [])
+            granted = any(
+                detail.get("type") == "tool_action"
+                and detail.get("tool") == tool
+                and detail.get("resource") == resource
+                and detail.get("effect") == "allow"
+                for detail in details
+            )
+            if not granted:
+                raise ValueError("Exchanged token does not grant the requested tool and resource.")
+        except Exception as exc:
+            trace = trace_add(trace, "app", "⛔", f"Tool token verification FAILED: {exc}")
+            exchange_detail = str(exc)
+            allowed = False
+            message = "Tool call denied. The exchanged token failed validation."
+            status = "denied"
+        else:
+            trace = trace_add(
+                trace,
+                "app",
+                "✅",
+                f"Tool token verified; its authorization_details grant {tool} on {resource}.",
+            )
+            exchange_detail = "The authorization service issued and signed a scoped tool token."
+            allowed = True
+            message = f"Tool call allowed. {tool} executed on {resource}."
+            status = "allowed"
 
     session["trace"] = trace
     return render_template(
@@ -293,6 +405,9 @@ def invoke_tool(tool: str):
         message=message,
         trace=trace,
         username=username,
+        raw_tool_token=raw_tool_token,
+        tool_claims=tool_claims,
+        exchange_detail=exchange_detail,
     )
 
 
