@@ -159,7 +159,7 @@ class TokenExchangeTests(unittest.TestCase):
             "code": "anything",
         })
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.get_json()["error"], "invalid_grant")
+        self.assertEqual(response.get_json()["error"], "unsupported_grant_type")
 
     def test_unsupported_subject_token_type_is_rejected(self):
         response = self.exchange("not-a-jag", "read_note", "team-alpha")

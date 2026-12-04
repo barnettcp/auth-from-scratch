@@ -11,7 +11,7 @@ This process listens on port 5001.
 
 WHAT'S SIMPLIFIED HERE (read this before assuming any of it is production-safe):
   - Runs over plain HTTP on localhost, not HTTPS. Real deployments require TLS.
-  - Two hardcoded demo users, stored in memory. A real IdP uses a persistent,
+  - Four hardcoded demo users, stored in memory. A real IdP uses a persistent,
     access-controlled user store.
   - No PKCE, no nonce replay protection, no consent screen, no refresh tokens,
     no rate limiting on login attempts.
@@ -445,6 +445,18 @@ def token():
     code = data.get("code", "")
     client_id = data.get("client_id", "")
     redirect_uri = data.get("redirect_uri", "")
+
+    if grant_type != "authorization_code":
+        record_denial(
+            "unsupported_grant_type",
+            "The authorization-code grant type is required for this branch.",
+            grant_type=grant_type,
+            client_id=client_id,
+        )
+        return jsonify({
+            "error": "unsupported_grant_type",
+            "detail": "Only authorization_code and RFC 8693-style token exchange are supported.",
+        }), 400
 
     entry = PENDING_CODES.get(code)
     if entry is None or entry["used"]:

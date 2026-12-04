@@ -55,8 +55,8 @@ watch for:
 5. Lighthouse Notes fetches Aegis ID's *public* key and verifies the token's
    signature itself, without needing to ask Aegis ID "is this real?"
 6. Only after that verification succeeds does the app consider you logged in.
-7. The app then checks whether your identity is allowed to call specific tools
-   on specific resources. This is the identity-vs-authorization boundary.
+7. The app exchanges the ID-JAG for a scoped tool access token when policy
+   allows the requested action. This is the identity-vs-authorization boundary.
 
 Try breaking it, too: stop the IdP server mid-flow, or start a login and let
 more than 60 seconds pass before submitting the form (authorization codes
