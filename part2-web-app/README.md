@@ -79,6 +79,13 @@ The `/jwks` endpoint publishes separate `kid` values for the ID token, ID-JAG,
 and tool access token. Lighthouse Notes validates the matching key ID and
 rejects tokens signed by or labeled with an unexpected key.
 
+The exchange endpoint tracks exact repeated `(jti, audience, resource, tool,
+client)` requests in a bounded in-memory cache and rejects replayed exchanges.
+Different tool/resource requests may still use the same JAG until it expires.
+The demo also keeps a bounded in-memory denial audit log and exposes it at
+`/audit/denials`; this is teaching observability, not persistent security
+logging.
+
 ## Tests
 
 Run the policy, protocol, and live HTTP end-to-end tests from the repository root:

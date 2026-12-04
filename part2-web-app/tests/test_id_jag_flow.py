@@ -56,6 +56,9 @@ class TokenExchangeTests(unittest.TestCase):
         idp_server.app.config.update(TESTING=True)
         self.client = idp_server.app.test_client()
         idp_server.PENDING_CODES.clear()
+        with idp_server.AUDIT_LOCK:
+            idp_server.USED_EXCHANGE_REQUESTS.clear()
+            idp_server.DENIAL_AUDIT_LOG.clear()
 
     def redeem_code(self, username="alice"):
         code = f"test-code-{username}-{time.time_ns()}"
@@ -188,6 +191,34 @@ class TokenExchangeTests(unittest.TestCase):
         response = self.exchange(redeemed["id_jag"], "read_note", "team-alpha")
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.get_json()["error"], "access_denied")
+
+    def test_exact_exchange_request_cannot_be_replayed(self):
+        redeemed = self.redeem_code("bob")
+        first = self.exchange(redeemed["id_jag"], "read_note", "team-alpha")
+        second = self.exchange(redeemed["id_jag"], "read_note", "team-alpha")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 400)
+        self.assertIn("already processed", second.get_json()["detail"])
+
+    def test_different_exchange_request_using_same_jag_is_allowed(self):
+        redeemed = self.redeem_code("bob")
+        alpha = self.exchange(redeemed["id_jag"], "read_note", "team-alpha")
+        beta = self.exchange(redeemed["id_jag"], "write_note", "team-beta")
+        self.assertEqual(alpha.status_code, 200)
+        self.assertEqual(beta.status_code, 200)
+
+    def test_denial_audit_records_policy_decision(self):
+        redeemed = self.redeem_code("alice")
+        denied = self.exchange(redeemed["id_jag"], "write_note", "team-alpha")
+        audit = self.client.get("/audit/denials")
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(audit.status_code, 200)
+        records = audit.get_json()["denials"]
+        matching = [record for record in records if record["error"] == "access_denied"]
+        self.assertTrue(matching)
+        self.assertEqual(matching[0]["subject"], "alice")
+        self.assertEqual(matching[0]["tool"], "write_note")
+        self.assertEqual(matching[0]["resource"], "team-alpha")
 
     def test_jwks_publishes_three_key_ids(self):
         response = self.client.get("/jwks")

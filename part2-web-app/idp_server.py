@@ -29,6 +29,7 @@ import json
 import os
 import secrets
 import time
+import threading
 
 from flask import Flask, request, redirect, render_template, jsonify
 
@@ -70,6 +71,9 @@ _tool_public_key = _tool_private_key.public_key()
 
 TOOL_GATEWAY_AUDIENCE = "urn:lighthouse:tool-gateway"
 POLICY = load_policy(os.path.join(os.path.dirname(__file__), "policy", "policy.json"))
+USED_EXCHANGE_REQUESTS: set[tuple[str, str, str, str, str]] = set()
+DENIAL_AUDIT_LOG: list[dict] = []
+AUDIT_LOCK = threading.Lock()
 USER_ROLES = {
     "alice": ["reader"],
     "bob": ["editor"],
@@ -105,6 +109,21 @@ def check_credentials(username: str, password: str) -> bool:
     if not user:
         return False
     return _hash_password(password, user["salt"]) == user["hash"]
+
+
+def record_denial(error: str, detail: str, **context: object) -> dict:
+    record = {
+        "timestamp": int(time.time()),
+        "error": error,
+        "detail": detail,
+        **context,
+    }
+    with AUDIT_LOCK:
+        DENIAL_AUDIT_LOG.append(record)
+        if len(DENIAL_AUDIT_LOG) > 200:
+            del DENIAL_AUDIT_LOG[:-200]
+    app.logger.warning("Authorization denial: %s", record)
+    return record
 
 
 # ---------------------------------------------------------------------------
@@ -290,16 +309,38 @@ def token():
         client_id = data.get("client_id", "")
 
         if subject_token_type != "urn:example:oauth:token-type:id-jag":
+            record_denial(
+                "unsupported_subject_token_type",
+                "The subject token type is not supported.",
+                grant_type=grant_type,
+                client_id=client_id,
+            )
             return jsonify({"error": "unsupported_subject_token_type"}), 400
         if requested_token_type != "urn:example:oauth:token-type:tool-access-token":
+            record_denial(
+                "unsupported_requested_token_type",
+                "The requested token type is not supported.",
+                grant_type=grant_type,
+                client_id=client_id,
+            )
             return jsonify({"error": "unsupported_requested_token_type"}), 400
         if audience != TOOL_GATEWAY_AUDIENCE:
+            record_denial(
+                "invalid_target",
+                "Unknown tool gateway audience.",
+                audience=audience,
+                resource=resource,
+                tool=tool,
+            )
             return jsonify({"error": "invalid_target", "detail": "Unknown tool gateway audience."}), 400
         if client_id != "lighthouse-notes-demo":
+            record_denial("invalid_client", "Unknown exchange client.", client_id=client_id)
             return jsonify({"error": "invalid_client"}), 400
         if resource not in {"team-alpha", "team-beta"}:
+            record_denial("invalid_target", "Unknown resource.", resource=resource)
             return jsonify({"error": "invalid_target", "detail": "Unknown resource."}), 400
         if tool not in {"read_note", "write_note", "delete_note", "deploy_release"}:
+            record_denial("invalid_target", "Unknown tool.", tool=tool)
             return jsonify({"error": "invalid_target", "detail": "Unknown tool."}), 400
 
         try:
@@ -311,11 +352,57 @@ def token():
                 key_id=ID_JAG_KID,
             )
         except Exception as exc:
+            record_denial(
+                "invalid_grant",
+                str(exc),
+                client_id=client_id,
+                audience=audience,
+                resource=resource,
+                tool=tool,
+            )
             return jsonify({"error": "invalid_grant", "detail": str(exc)}), 400
 
         username = jag_claims.get("sub")
         if username not in USERS:
+            record_denial(
+                "invalid_grant",
+                "Unknown subject.",
+                subject=username,
+                client_id=client_id,
+            )
             return jsonify({"error": "invalid_grant", "detail": "Unknown subject."}), 400
+
+        jti = jag_claims.get("jti")
+        if not isinstance(jti, str) or not jti:
+            record_denial(
+                "invalid_grant",
+                "ID-JAG is missing jti.",
+                subject=username,
+            )
+            return jsonify({"error": "invalid_grant", "detail": "ID-JAG is missing jti."}), 400
+
+        replay_key = (jti, audience, resource, tool, client_id)
+        with AUDIT_LOCK:
+            if replay_key in USED_EXCHANGE_REQUESTS:
+                replay = True
+            else:
+                USED_EXCHANGE_REQUESTS.add(replay_key)
+                replay = False
+        if replay:
+            record_denial(
+                "invalid_grant",
+                "This exact ID-JAG exchange request was already processed.",
+                subject=username,
+                jti=jti,
+                client_id=client_id,
+                audience=audience,
+                resource=resource,
+                tool=tool,
+            )
+            return jsonify({
+                "error": "invalid_grant",
+                "detail": "This exact ID-JAG exchange request was already processed.",
+            }), 400
 
         decision = evaluate(POLICY, {
             "subject": username,
@@ -327,6 +414,17 @@ def token():
             "action": "invoke",
         })
         if decision["effect"] != "allow":
+            record_denial(
+                "access_denied",
+                decision["reason"],
+                subject=username,
+                jti=jti,
+                client_id=client_id,
+                audience=audience,
+                resource=resource,
+                tool=tool,
+                matched_rule_ids=decision["matched_rule_ids"],
+            )
             return jsonify({
                 "error": "access_denied",
                 "detail": decision["reason"],
@@ -385,6 +483,13 @@ def policy_evaluate():
         "action": "invoke",
     })
     return jsonify(decision)
+
+
+@app.route("/audit/denials")
+def audit_denials():
+    """Returns the bounded in-memory teaching audit log, never a persistent log."""
+    with AUDIT_LOCK:
+        return jsonify({"denials": list(reversed(DENIAL_AUDIT_LOG))})
 
 
 @app.route("/jwks")
