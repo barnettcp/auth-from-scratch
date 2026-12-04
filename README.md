@@ -109,6 +109,8 @@ carries these notes inline, but for visibility:
   requires TLS end to end.
 - No PKCE, nonce replay protection, consent screen, refresh tokens, or rate
   limiting.
+- No DPoP/mTLS proof-of-possession, token introspection, persistent consent,
+  revocation, or distributed replay cache.
 - Signing keys are generated fresh in memory each time a server starts, and
   the user directory is two hardcoded accounts. A real Identity Provider's
   signing key is a long-lived, carefully protected secret, and its user

@@ -113,12 +113,43 @@ Once the user is verified, the app asks a second question: "can this subject
 invoke this tool on this resource?"
 
 This demo intentionally keeps it simple. The identity token proves who the user
-is; the app's policy table then decides whether that identity may call a tool.
+is; the policy engine decides whether that identity may call a tool, and the
+authorization service expresses an allow decision in a signed tool access token.
 Examples in the demo include:
 
 - `alice` can read notes but cannot delete them
 - `bob` can read and write notes
 - `admin` is allowed to do more than ordinary users
+
+## Production hardening roadmap
+
+This repository intentionally stops at an illustrative trust chain. A
+production implementation would add these concerns in separate, well-defined
+phases rather than treating them as optional refinements:
+
+1. **Transport and browser security:** HTTPS/TLS everywhere, secure cookie
+   settings, CSRF protection, PKCE, nonce validation, and consent.
+2. **Client authentication:** registered clients, client secrets or signed
+   assertions, redirect allowlists, and token-endpoint authentication.
+3. **Key management:** stable signing keys in a vault or HSM, `kid`-based
+   key selection, JWKS caching, and tested rotation/revocation.
+4. **Replay and lifecycle controls:** persistent replay caches, revocation,
+   refresh-token handling, bounded clocks, and distributed caches for multiple
+   application instances.
+5. **Proof of possession:** DPoP or mTLS for the exchanged token, when bearer
+   tokens are not an acceptable risk.
+6. **Policy architecture:** an external policy engine or tested policy service,
+   explicit audit requirements, deny-overrides behavior, and policy simulation.
+7. **Token interoperability:** exact ID-JAG and token-type standards URNs,
+   formal claim validation, and standards-compliant RFC 8693 request/response
+   encoding.
+8. **Operational security:** token introspection or a resource-server
+   trust distribution, persistent access-controlled logging, rate limiting,
+   secret rotation, monitoring, and alerting.
+
+Each phase should have its own tests and threat model. Proof of possession,
+for example, should not be described as “just more claims” because it changes
+the token-validation and key-management protocol.
 
 This is the same basic pattern used by real tool gateways, internal APIs, and
 agent access layers: identify the caller, check policy, and allow or reject the

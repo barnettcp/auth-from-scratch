@@ -15,6 +15,9 @@ WHAT'S SIMPLIFIED HERE (read this before assuming any of it is production-safe):
     access-controlled user store.
   - No PKCE, no nonce replay protection, no consent screen, no refresh tokens,
     no rate limiting on login attempts.
+  - Replay protection below is illustrative and in-memory, not a distributed or
+    persistent replay cache. Denial auditing is also in-memory.
+  - Token exchange uses toy URNs and does not implement a production ID-JAG profile.
   - The signing key is generated fresh every time this script starts, and
     lives only in memory. A real IdP's signing key is a long-lived, carefully
     protected secret (often held in a hardware security module).

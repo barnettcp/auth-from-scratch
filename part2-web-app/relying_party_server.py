@@ -18,6 +18,8 @@ WHAT'S SIMPLIFIED HERE:
     or client secret is used, since this demo's authorization code exchange
     doesn't require one (a real confidential client typically presents a
     client secret or a signed client assertion at the token endpoint).
+  - Exchange tokens are bearer tokens; this demo does not implement DPoP or mTLS
+    proof of possession.
 """
 
 from __future__ import annotations
