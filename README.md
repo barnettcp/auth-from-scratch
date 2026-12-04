@@ -41,7 +41,7 @@ auth-from-scratch/
 │                            ("Lighthouse Notes") -- doing a real, simplified
 │                            OIDC-style login over actual HTTP, with a live
 │                            on-page trace of every step, and the authorization
-│                            check that decides whether a logged-in user may
+│                            exchange that decides whether a logged-in user may
 │                            invoke a tool on a resource
 ```
 
@@ -97,7 +97,9 @@ do.
 |---|---|
 | Aegis ID (toy Identity Provider) | Okta, Auth0, Google, Microsoft Entra ID, etc. |
 | Lighthouse Notes (toy Relying Party) | Your application — e.g. a service you host on your Raspberry Pi |
-| The signed token exchanged between them | An OIDC ID token (a JWT) |
+| The signed identity token exchanged after login | An OIDC ID token (a JWT) |
+| The assertion exchanged for tool authorization | A short-lived, signed toy ID-JAG |
+| The result of the token exchange | A signed tool access token with exact authorization details |
 | "Only Aegis ID's private key can produce a valid signature" | The exact reason you can trust a login without your app ever seeing your password |
 
 ## What's intentionally simplified
@@ -109,11 +111,15 @@ carries these notes inline, but for visibility:
   requires TLS end to end.
 - No PKCE, nonce replay protection, consent screen, refresh tokens, or rate
   limiting.
+- No DPoP/mTLS proof-of-possession, token introspection, persistent consent,
+  revocation, or distributed replay cache.
 - Signing keys are generated fresh in memory each time a server starts, and
-  the user directory is two hardcoded accounts. A real Identity Provider's
+  the user directory contains four hardcoded accounts. A real Identity Provider's
   signing key is a long-lived, carefully protected secret, and its user
   store is persistent and access-controlled.
 - No client secret or signed client assertion is used at the token endpoint.
+- The token-exchange demonstration uses illustrative URNs and does not claim
+  complete RFC 8693 or ID-JAG interoperability.
 - The on-page "process trace" is a teaching aid with no equivalent in a real
   protocol — real identity providers don't narrate themselves to the browser.
 

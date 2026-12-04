@@ -63,12 +63,31 @@
       </tr>
     </table>
 
+    <div class="section-label">ID-JAG identity assertion</div>
+    <p class="lede">
+      Aegis ID also issued a separate, short-lived ID-JAG. It proves the identity
+      context and is what Lighthouse Notes presents to the token exchange
+      endpoint; it does not itself grant a tool.
+    </p>
+    <table class="claims-table">
+      <tr><td>iss</td><td>{{ jag_claims.iss }}</td></tr>
+      <tr><td>aud</td><td>{{ jag_claims.aud }}</td></tr>
+      <tr><td>sub</td><td>{{ jag_claims.sub }}</td></tr>
+      <tr><td>roles</td><td>{{ jag_claims.roles|join(", ") or "none" }}</td></tr>
+      <tr><td>jti</td><td>{{ jag_claims.jti }}</td></tr>
+      <tr><td>exp</td><td>{{ jag_claims.exp }}</td></tr>
+    </table>
+    {% set jag_parts = raw_id_jag.split('.') %}
+    <div class="raw-token">
+      <div class="token-block"><span class="seg-header">{{ jag_parts[0] }}</span>.<span class="seg-payload">{{ jag_parts[1] }}</span>.<span class="seg-sig">{{ jag_parts[2] }}</span></div>
+    </div>
+
     <div class="section-label">Authorization after login</div>
     <p class="lede">
-      The identity check succeeded. The app now checks whether this specific
-      user is allowed to use a given tool on a given resource. This is the
-      important distinction between <strong>authentication</strong> and
-      <strong>authorization</strong>.
+      The identity check succeeded. For each tool action, Lighthouse Notes
+      performs an RFC 8693-style token exchange with the ID-JAG. Aegis ID
+      evaluates policy and issues a signed tool access token only for an allowed
+      exact tool/resource pair.
     </p>
 
     <form class="resource-form" method="get" action="{{ url_for('welcome') }}">
@@ -101,7 +120,7 @@
         <td>{{ check.reason }}</td>
         <td>
           {% if check.allowed %}
-            <a class="button app tiny" href="{{ url_for('invoke_tool', tool=check.tool, resource=check.resource) }}">Try it</a>
+            <a class="button app tiny" href="{{ url_for('invoke_tool', tool=check.tool, resource=check.resource) }}">Exchange &amp; try</a>
           {% else %}
             <span class="tiny muted">Blocked</span>
           {% endif %}
