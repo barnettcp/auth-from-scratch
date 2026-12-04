@@ -142,7 +142,10 @@ class TokenExchangeTests(unittest.TestCase):
 
     def test_tampered_jag_exchange_is_rejected(self):
         redeemed = self.redeem_code("alice")
-        tampered = redeemed["id_jag"][:-1] + ("A" if redeemed["id_jag"][-1] != "A" else "B")
+        header_segment, payload_segment, signature_segment = redeemed["id_jag"].split(".")
+        replacement = "A" if signature_segment[0] != "A" else "B"
+        tampered_signature = replacement + signature_segment[1:]
+        tampered = f"{header_segment}.{payload_segment}.{tampered_signature}"
         response = self.exchange(tampered, "read_note", "team-alpha")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error"], "invalid_grant")

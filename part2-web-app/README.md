@@ -79,6 +79,19 @@ The `/jwks` endpoint publishes separate `kid` values for the ID token, ID-JAG,
 and tool access token. Lighthouse Notes validates the matching key ID and
 rejects tokens signed by or labeled with an unexpected key.
 
+## Tests
+
+Run the policy, protocol, and live HTTP end-to-end tests from the repository root:
+
+```bash
+python -m unittest discover -s part2-web-app/tests -p "test_*.py" -v
+```
+
+The end-to-end tests start both Flask applications on temporary local ports,
+complete authorization-code login redirects, exchange the ID-JAG, and verify
+allowed and denied tool outcomes. They use HTTP requests rather than an external
+browser automation dependency.
+
 The policy is in [`policy/policy.json`](policy/policy.json) and is evaluated by
 [`policy_engine.py`](policy_engine.py). The Flask route does not decide
 authorization by looking up a Python dictionary.
