@@ -37,7 +37,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 
 import base64
 from trace import decode_trace, encode_trace, add as trace_add
-from jwt_helpers import public_key_pem, sign_jwt, verify_jwt
+from jwt_helpers import public_key_pem, rsa_public_jwk, sign_jwt, verify_jwt
 from policy_engine import load_policy, evaluate
 
 app = Flask(__name__)
@@ -56,6 +56,10 @@ _public_pem = _public_key.public_bytes(
     encoding=serialization.Encoding.PEM,
     format=serialization.PublicFormat.SubjectPublicKeyInfo,
 ).decode("ascii")
+
+ID_TOKEN_KID = "id-token-key"
+ID_JAG_KID = "id-jag-key"
+TOOL_TOKEN_KID = "tool-token-key"
 
 # Separate toy keys make the ID-JAG and downstream tool token roles visible.
 # A real deployment would publish these with distinct kid values and rotations.
@@ -119,7 +123,6 @@ def b64url_encode(data: bytes) -> str:
 def issue_id_token(username: str) -> str:
     user = USERS[username]
     now = int(time.time())
-    header = {"alg": "RS256", "typ": "JWT"}
     payload = {
         "iss": ISSUER_URL,
         "sub": username,
@@ -128,11 +131,7 @@ def issue_id_token(username: str) -> str:
         "iat": now,
         "exp": now + 3600,
     }
-    header_b64 = b64url_encode(json.dumps(header, separators=(",", ":")).encode())
-    payload_b64 = b64url_encode(json.dumps(payload, separators=(",", ":")).encode())
-    signing_input = f"{header_b64}.{payload_b64}".encode()
-    signature = _private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-    return f"{header_b64}.{payload_b64}.{b64url_encode(signature)}"
+    return sign_jwt(_private_key, ISSUER_URL, payload, ID_TOKEN_KID)
 
 
 def issue_id_jag(username: str, audience: str) -> str:
@@ -149,7 +148,7 @@ def issue_id_jag(username: str, audience: str) -> str:
         "iat": now,
         "exp": now + 300,
     }
-    return sign_jwt(_jag_private_key, ISSUER_URL, payload, "id-jag-key")
+    return sign_jwt(_jag_private_key, ISSUER_URL, payload, ID_JAG_KID)
 
 
 def issue_tool_token(username: str, client_id: str, audience: str, resource: str, tool: str) -> str:
@@ -176,7 +175,7 @@ def issue_tool_token(username: str, client_id: str, audience: str, resource: str
         "iat": now,
         "exp": now + 600,
     }
-    return sign_jwt(_tool_private_key, ISSUER_URL, payload, "tool-token-key")
+    return sign_jwt(_tool_private_key, ISSUER_URL, payload, TOOL_TOKEN_KID)
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +308,7 @@ def token():
                 _jag_public_key,
                 issuer=ISSUER_URL,
                 audiences={"lighthouse-notes-demo"},
+                key_id=ID_JAG_KID,
             )
         except Exception as exc:
             return jsonify({"error": "invalid_grant", "detail": str(exc)}), 400
@@ -402,6 +402,11 @@ def jwks():
         "public_key_pem": _public_pem,
         "id_jag_public_key_pem": public_key_pem(_jag_public_key),
         "tool_public_key_pem": public_key_pem(_tool_public_key),
+        "keys": [
+            rsa_public_jwk(_public_key, key_id=ID_TOKEN_KID),
+            rsa_public_jwk(_jag_public_key, key_id=ID_JAG_KID),
+            rsa_public_jwk(_tool_public_key, key_id=TOOL_TOKEN_KID),
+        ],
     })
 
 

@@ -38,6 +38,7 @@ def verify_jwt(
     issuer: str,
     audiences: Iterable[str] | None = None,
     subject: str | None = None,
+    key_id: str | None = None,
 ) -> dict:
     try:
         header_segment, payload_segment, signature_segment = token.split(".")
@@ -47,6 +48,8 @@ def verify_jwt(
     header = json.loads(b64url_decode(header_segment))
     if header.get("alg") != "RS256":
         raise ValueError(f"Unexpected algorithm: {header.get('alg')!r}")
+    if key_id is not None and header.get("kid") != key_id:
+        raise ValueError("Token key ID does not match")
 
     signing_input = f"{header_segment}.{payload_segment}".encode()
     public_key.verify(
@@ -86,3 +89,15 @@ def public_key_pem(public_key) -> str:
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     ).decode("ascii")
+
+
+def rsa_public_jwk(public_key, *, key_id: str, use: str = "sig") -> dict:
+    numbers = public_key.public_numbers()
+    return {
+        "kty": "RSA",
+        "kid": key_id,
+        "use": use,
+        "alg": "RS256",
+        "n": b64url_encode(numbers.n.to_bytes((numbers.n.bit_length() + 7) // 8, "big")),
+        "e": b64url_encode(numbers.e.to_bytes((numbers.e.bit_length() + 7) // 8, "big")),
+    }

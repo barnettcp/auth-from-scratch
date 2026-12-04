@@ -147,6 +147,55 @@ class TokenExchangeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error"], "invalid_grant")
 
+    def test_unsupported_grant_is_rejected(self):
+        response = self.client.post("/token", json={
+            "grant_type": "unsupported",
+            "code": "anything",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "invalid_grant")
+
+    def test_unsupported_subject_token_type_is_rejected(self):
+        response = self.exchange("not-a-jag", "read_note", "team-alpha")
+        # Replace only the token-type field to isolate the subject-token check.
+        response = self.client.post("/token", json={
+            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+            "subject_token": "not-a-jag",
+            "subject_token_type": "urn:example:unsupported",
+            "requested_token_type": "urn:example:oauth:token-type:tool-access-token",
+            "audience": "urn:lighthouse:tool-gateway",
+            "resource": "team-alpha",
+            "scope": "tool:read_note",
+            "client_id": "lighthouse-notes-demo",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "unsupported_subject_token_type")
+
+    def test_unknown_resource_and_tool_are_rejected(self):
+        redeemed = self.redeem_code("bob")
+        unknown_resource = self.exchange(redeemed["id_jag"], "read_note", "unknown-resource")
+        unknown_tool = self.exchange(redeemed["id_jag"], "unknown_tool", "team-alpha")
+        self.assertEqual(unknown_resource.status_code, 400)
+        self.assertEqual(unknown_resource.get_json()["error"], "invalid_target")
+        self.assertEqual(unknown_tool.status_code, 400)
+        self.assertEqual(unknown_tool.get_json()["error"], "invalid_target")
+
+    def test_charlie_exchange_is_denied(self):
+        redeemed = self.redeem_code("charlie")
+        response = self.exchange(redeemed["id_jag"], "read_note", "team-alpha")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.get_json()["error"], "access_denied")
+
+    def test_jwks_publishes_three_key_ids(self):
+        response = self.client.get("/jwks")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        key_ids = {key["kid"] for key in payload["keys"]}
+        self.assertEqual(
+            key_ids,
+            {"id-token-key", "id-jag-key", "tool-token-key"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

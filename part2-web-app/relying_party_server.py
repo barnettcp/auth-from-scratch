@@ -47,6 +47,9 @@ OUR_REDIRECT_URI = "http://localhost:5002/callback"
 OUR_CLIENT_ID = "lighthouse-notes-demo"
 TRUSTED_ISSUER = IDP_BASE_URL
 TOOL_GATEWAY_AUDIENCE = "urn:lighthouse:tool-gateway"
+ID_TOKEN_KID = "id-token-key"
+ID_JAG_KID = "id-jag-key"
+TOOL_TOKEN_KID = "tool-token-key"
 
 RESOURCE_CHOICES = ["team-alpha", "team-beta"]
 
@@ -199,6 +202,8 @@ def callback():
 
         if header.get("alg") != "RS256":
             raise ValueError(f"Unexpected algorithm: {header.get('alg')!r}")
+        if header.get("kid") != ID_TOKEN_KID:
+            raise ValueError(f"Unexpected key ID: {header.get('kid')!r}")
 
         signing_input = f"{header_b64}.{payload_b64}".encode()
         public_key.verify(b64url_decode(sig_b64), signing_input, padding.PKCS1v15(), hashes.SHA256())
@@ -224,6 +229,7 @@ def callback():
             issuer=TRUSTED_ISSUER,
             audiences={OUR_CLIENT_ID},
             subject=payload.get("sub"),
+            key_id=ID_JAG_KID,
         )
     except Exception as exc:
         trace = trace_add(trace, "app", "⛔", f"ID-JAG verification FAILED: {exc}")
@@ -366,6 +372,7 @@ def invoke_tool(tool: str):
                 issuer=TRUSTED_ISSUER,
                 audiences={TOOL_GATEWAY_AUDIENCE},
                 subject=username,
+                key_id=TOOL_TOKEN_KID,
             )
             details = tool_claims.get("authorization_details", [])
             granted = any(

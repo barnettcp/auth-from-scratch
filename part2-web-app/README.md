@@ -75,6 +75,10 @@ The app now adds an RFC 8693-style, server-to-server exchange after login:
 6. Lighthouse Notes independently verifies the tool token and its exact
    `authorization_details` before displaying a successful tool call.
 
+The `/jwks` endpoint publishes separate `kid` values for the ID token, ID-JAG,
+and tool access token. Lighthouse Notes validates the matching key ID and
+rejects tokens signed by or labeled with an unexpected key.
+
 The policy is in [`policy/policy.json`](policy/policy.json) and is evaluated by
 [`policy_engine.py`](policy_engine.py). The Flask route does not decide
 authorization by looking up a Python dictionary.
